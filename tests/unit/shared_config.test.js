@@ -222,8 +222,8 @@ expect("console v1.2.1 has a Reload config button and loads settings before init
   assert.ok(CONSOLE_SRC.indexOf('onclick="onReloadConfigClick()"') >= 0);
   assert.ok(/function initDashboard\(\)\{[\s\S]*?dspLoadConfig\(CONSOLE_CONFIG_DEFAULTS, go\)/.test(CONSOLE_SRC));
 });
-expect("role manager v2.12.1 has the Settings tab, Generate JSON and Reload wiring, and never writes the site file", function(){
-  assert.ok(RM_SRC.indexOf('<div class="dashboardVersion">v2.12.1</div>') >= 0);
+expect("role manager v2.12.2 has the Settings tab, Generate JSON and Reload wiring, and never writes the site file", function(){
+  assert.ok(RM_SRC.indexOf('<div class="dashboardVersion">v2.12.2</div>') >= 0);
   assert.ok(RM_SRC.indexOf('var ids = ["Roles","Analysis","Settings"];') >= 0);
   assert.ok(RM_SRC.indexOf('id="tabSettings"') >= 0 && RM_SRC.indexOf('onclick="onSettingsGenerateClick()"') >= 0);
   assert.strictEqual(RM_SRC.indexOf('onSettingsSaveClick'), -1);

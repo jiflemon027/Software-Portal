@@ -225,6 +225,10 @@ function buildRolePolicyActionXml(title, relevance, actionScript, groupId, siteN
   xml += '    <Settings>\r\n';
   xml += '      <ActionUITitle>' + xmlEscape(title) + '</ActionUITitle>\r\n';
   xml += '      <PreActionShowUI>false</PreActionShowUI>\r\n';
+  // v2.12.2: explicit no-end-time. Omitting HasEndTime does NOT mean "never
+  // expires" -- the REST server applies its default end time (observed live:
+  // ~2 days), which silently expired every role policy action after 48h.
+  xml += '      <HasEndTime>false</HasEndTime>\r\n';
   xml += '      <Reapply>true</Reapply>\r\n';
   xml += '      <HasReapplyLimit>false</HasReapplyLimit>\r\n';
   xml += '      <HasReapplyInterval>true</HasReapplyInterval>\r\n';
@@ -892,8 +896,10 @@ expect("contains <Reapply>true</Reapply>, <HasReapplyInterval>true</HasReapplyIn
   assert.ok(actionXml.indexOf('<IsOffer>false</IsOffer>') >= 0);
 });
 
-expect("does NOT contain <HasEndTime> or the sourced-fixlet-action element", function(){
-  assert.strictEqual(actionXml.indexOf('<HasEndTime>'), -1);
+expect("sets <HasEndTime>false</HasEndTime> (no server-default expiry) and has no sourced-fixlet-action element", function(){
+  assert.ok(actionXml.indexOf('<HasEndTime>false</HasEndTime>') >= 0);
+  assert.strictEqual(actionXml.indexOf('<EndDateTimeLocalOffset>'), -1);
+  assert.ok(actionXml.indexOf('<HasEndTime>') < actionXml.indexOf('<Reapply>'), "HasEndTime must precede Reapply (BES.xsd order)");
   assert.strictEqual(actionXml.indexOf('SourcedFixletAction'), -1);
 });
 
@@ -1499,8 +1505,8 @@ expect("contains <Reapply>true</Reapply>, <HasReapplyInterval>true</HasReapplyIn
   assert.ok(REALISTIC_ACTION_XML.indexOf('<PreActionShowUI>false</PreActionShowUI>') >= 0);
 });
 
-expect("contains no <HasEndTime>, no <EndDateTimeLocalOffset>, no SourcedFixletAction", function(){
-  assert.strictEqual(REALISTIC_ACTION_XML.indexOf('<HasEndTime>'), -1);
+expect("contains <HasEndTime>false</HasEndTime>, no <EndDateTimeLocalOffset>, no SourcedFixletAction", function(){
+  assert.ok(REALISTIC_ACTION_XML.indexOf('<HasEndTime>false</HasEndTime>') >= 0);
   assert.strictEqual(REALISTIC_ACTION_XML.indexOf('<EndDateTimeLocalOffset>'), -1);
   assert.strictEqual(REALISTIC_ACTION_XML.indexOf('SourcedFixletAction'), -1);
 });
@@ -2148,8 +2154,8 @@ expect("generated block contains nothing that would break the .ojo wrapper", fun
   assert.strictEqual(block.indexOf("<?relevance"), -1);
 });
 
-expect("version badge is v2.12.1 and the Init RoleDB button is wired", function(){
-  assert.ok(OJO_SRC.indexOf('<div class="dashboardVersion">v2.12.1</div>') >= 0);
+expect("version badge is v2.12.2 and the Init RoleDB button is wired", function(){
+  assert.ok(OJO_SRC.indexOf('<div class="dashboardVersion">v2.12.2</div>') >= 0);
   assert.ok(OJO_SRC.indexOf('id="initRoleDbBtn" onclick="onPublishInitRoleDbClick()"') >= 0);
   assert.ok(/loadClientPrefetchPort\(\);\s*updateInitRoleDbUI\(\);/.test(OJO_SRC));
 });
