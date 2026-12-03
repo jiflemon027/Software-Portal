@@ -1,5 +1,5 @@
 {
-  "configVersion": "1.1.0",
+  "configVersion": "1.1.1",
   "_comment": "Shared Dereso Software Portal settings, read by fixlet_console.ojo and fixlet_role_manager.ojo (Reload config button). Upload to the Dereso Software Portal site via Manage Site Files (not a client file). Role Manager > Settings can generate an updated copy. categories/categoryMap come from fixlet_update_tracker.ojo.",
   "roles": [
     "IT Operations",
@@ -817,7 +817,8 @@
   "console": {
     "defaultSiteName": "Dereso Software Portal",
     "sourceSites": [
-      "Software Installer Library for Windows"
+      "Software Installer Library for Windows",
+      "Software Installer Library for Mac"
     ],
     "defaultExpirationDays": 7
   }

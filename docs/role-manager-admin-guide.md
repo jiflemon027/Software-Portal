@@ -1,5 +1,7 @@
 # Dereso Role Assigner — Admin Guide
 
+> **Setting up a new environment?** Follow [NEW-ENVIRONMENT-SETUP.md](NEW-ENVIRONMENT-SETUP.md) (current runbook, Role Manager v2.12.3). Parts of this guide describe the older CSV-based Role Assigner.
+
 ## Overview
 
 The Role Assigner system lets BigFix administrators maintain a per-endpoint database

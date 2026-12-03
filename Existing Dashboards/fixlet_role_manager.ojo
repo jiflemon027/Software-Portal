@@ -105,7 +105,9 @@ var PORTAL_CONFIG = {
     mappedUsers: "mapped_users in r.db",
     mapSource:   "map_source in r.db",
     mapRegion:   "map_region in r.db",
-    rolePublish: "Saved Roles"
+    rolePublish: "Saved Roles",
+    // v2.12.3: root-server-only, in "Dereso SWD Repository Cache" (property 4).
+    rootPrereq:  "Role Manager Root Prerequisites"
   },
   fieldSep: "\u001f"
 };
@@ -713,6 +715,7 @@ function initDashboardCore(){
   loadSavedRoleState();
   loadAllComputerGroups();
   updateStageEndpointScriptUI();
+  loadRootServerInitStatus();
   // D-16 (07-09): populate the Analysis tab's data once at load, even though
   // it isn't the visible tab yet, so it's never empty on first switch.
   loadAnalysisView();
@@ -1537,6 +1540,53 @@ function updateStageEndpointScriptUI(){
   } else {
     btn.disabled = false;
     if(note){ note.innerHTML = ""; }
+  }
+}
+
+// ==========================================================================
+// PREREQUISITE: root server initialised (v2.12.3, 2026-12-02).
+// Save runs Upsert-RolePublish.ps1 ON THE ROOT SERVER, which needs the same
+// Sqlite-Helper.ps1 + sqlite3.exe that the Init RoleDB task stages on every
+// endpoint. Found live on prod: the root server had never run Init, so every
+// Save exited 5401 and no RolePublish.db was ever created. Read from the
+// root-server-only "Role Manager Root Prerequisites" property ("OK" or
+// "MISSING:<file>;<file>").
+// ==========================================================================
+var ROOT_INIT_STATUS = { state: "unknown", missing: "" };
+
+// parseRootPrereqValue(v) -> {state:"ok"|"missing"|"unknown", missing} -- pure, unit-tested.
+function parseRootPrereqValue(v){
+  var s = String(v === undefined || v === null ? "" : v).replace(/"|%22/g, "").replace(/^\s+|\s+$/g, "");
+  if(s === "OK"){ return { state: "ok", missing: "" }; }
+  if(s.indexOf("MISSING:") === 0){ return { state: "missing", missing: s.substring(8).replace(/;/g, ", ") }; }
+  return { state: "unknown", missing: "" };
+}
+
+function loadRootServerInitStatus(){
+  ROOT_INIT_STATUS = { state: "unknown", missing: "" };
+  if(PORTAL_CONFIG.rootServerComputerId){
+    var rel = '(value of it as string) of results whose (value of it != "" and id of computer of it as string = "' +
+      PORTAL_CONFIG.rootServerComputerId + '") of bes property whose (name of it = "' + PORTAL_CONFIG.props.rootPrereq + '")';
+    var raw = getRelevanceSafe(rel);
+    ROOT_INIT_STATUS = parseRootPrereqValue(raw && raw.length > 0 ? raw[0] : "");
+  }
+  renderRootInitStatus();
+}
+
+function renderRootInitStatus(){
+  var el = document.getElementById("rootInitStatus");
+  if(!el){ return; }
+  var id = PORTAL_CONFIG.rootServerComputerId || "(unresolved)";
+  var howTo = "Run the <b>Initialize Current User and UserRole DB</b> task (publish it with the button above if this site does not have it yet) and target the root server, computer ID <code>" + htmlEscape(id) + "</code>. Then wait for the Analysis to re-evaluate (up to 5 minutes) and click Recheck.";
+  if(ROOT_INIT_STATUS.state === "ok"){
+    el.className = "small";
+    el.innerHTML = "&#10004; Root server initialised (Sqlite-Helper.ps1 and sqlite3.exe present). Save is enabled.";
+  } else if(ROOT_INIT_STATUS.state === "missing"){
+    el.className = "small warn";
+    el.innerHTML = "&#10008; Root server NOT initialised -- missing " + htmlEscape(ROOT_INIT_STATUS.missing) + ". <b>Save is blocked.</b> " + howTo;
+  } else {
+    el.className = "small warn";
+    el.innerHTML = "Status unknown: the <code>" + htmlEscape(PORTAL_CONFIG.props.rootPrereq) + "</code> property is not reporting from the root server. Import the updated <b>Dereso SWD Repository Cache</b> Analysis (adds this property) and make sure it is activated. Save is still allowed, and a Save on an uninitialised root server now ends as <b>Failed</b>. If Save fails: " + howTo;
   }
 }
 
@@ -4208,6 +4258,12 @@ function buildAuditWriteActionScript(payloadJson){
 
   lines.push('action uses wow64 redirection {x64 of operating system}');
   lines.push('waithidden powershell.exe -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "{parameter "SWPDir"}\\rolegroups\\Upsert-RolePublish.ps1" -PayloadPath "{parameter "SWPDir"}\\rolegroups\\rolepublish-payload.json" -DatabasePath "{parameter "TargetStore"}" -SQLDir "{parameter "SQLiteDir"}" -SqliteHelperPath "{parameter "SWPDir"}\\Sqlite-Helper.ps1"');
+  // v2.12.3: fail the action on any non-zero script exit (5401 missing
+  // Sqlite-Helper.ps1, 5402 missing sqlite3.exe, 54xx payload errors). Without
+  // this the action showed Fixed while RolePublish.db was never written. The
+  // payload is deliberately left on disk on failure for diagnosis; the next
+  // Save deletes and recreates it before use.
+  lines.push('continue if {exit code of action = 0}');
   lines.push('');
 
   lines.push('delete "{parameter "SWPDir"}\\rolegroups\\rolepublish-payload.json"');
@@ -4270,6 +4326,19 @@ function saveRole(role, onDone){
 
   if(errEl){ errEl.style.display = "none"; errEl.innerHTML = ""; }
   if(resultEl){ resultEl.style.display = "none"; resultEl.innerHTML = ""; }
+
+  // v2.12.3: refuse to Save while the root server is KNOWN to be missing the
+  // Init prerequisites (the Save action would only fail with 5401/5402).
+  // "unknown" (property not reporting yet) is allowed -- the action itself
+  // now fails visibly instead of reporting Fixed.
+  if(ROOT_INIT_STATUS.state === "missing"){
+    if(errEl){
+      errEl.style.display = "";
+      errEl.innerHTML = htmlEscape("Save blocked: the root server is not initialised (missing " + ROOT_INIT_STATUS.missing + "). See Prerequisites -> Root server initialised.");
+    }
+    if(onDone){ onDone("root server not initialised"); }
+    return;
+  }
 
   var payload = buildRolePublishPayload(role, region, getRoleUsers(role), getAssignedBy());
   var script  = buildAuditWriteActionScript(payload);
@@ -5038,7 +5107,7 @@ function renderAnalysisTable(){
 </script>
       ]]></Head>
       <HTML><![CDATA[
-<div class="dashboardVersion">v2.12.2</div>
+<div class="dashboardVersion">v2.12.3</div>
 <div class="page">
   <h1>Dereso Role Manager</h1>
   <div id="globalError" class="error-row" style="display:none;padding:6px 8px;margin-bottom:8px;"></div>
@@ -5078,6 +5147,14 @@ function renderAnalysisTable(){
         </div>
         <div id="initRoleDbResult" class="small" style="display:none;margin-top:6px;"></div>
         <div id="initRoleDbErr" class="small warn" style="display:none;margin-top:6px;"></div>
+      </div>
+
+      <div style="margin-top:14px;border-top:1px solid #dddddd;padding-top:10px;">
+        <span class="small"><b>Root server initialised.</b> Save writes RolePublish.db on the root server itself, so the root server also needs the Init RoleDB prerequisites (Sqlite-Helper.ps1, sqlite3.exe).</span>
+        <div id="rootInitStatus" class="small" style="margin-top:6px;"></div>
+        <div style="margin-top:8px;">
+          <span class="btn" id="rootInitRecheckBtn" onclick="loadRootServerInitStatus()">Recheck</span>
+        </div>
       </div>
     </div></div>
     <div id="rolePanelsContainer"></div>

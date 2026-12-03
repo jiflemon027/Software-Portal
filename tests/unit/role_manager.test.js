@@ -392,6 +392,12 @@ function buildAuditWriteActionScript(payloadJson){
 
   lines.push('action uses wow64 redirection {x64 of operating system}');
   lines.push('waithidden powershell.exe -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "{parameter "SWPDir"}\\rolegroups\\Upsert-RolePublish.ps1" -PayloadPath "{parameter "SWPDir"}\\rolegroups\\rolepublish-payload.json" -DatabasePath "{parameter "TargetStore"}" -SQLDir "{parameter "SQLiteDir"}" -SqliteHelperPath "{parameter "SWPDir"}\\Sqlite-Helper.ps1"');
+  // v2.12.3: fail the action on any non-zero script exit (5401 missing
+  // Sqlite-Helper.ps1, 5402 missing sqlite3.exe, 54xx payload errors). Without
+  // this the action showed Fixed while RolePublish.db was never written. The
+  // payload is deliberately left on disk on failure for diagnosis; the next
+  // Save deletes and recreates it before use.
+  lines.push('continue if {exit code of action = 0}');
   lines.push('');
 
   lines.push('delete "{parameter "SWPDir"}\\rolegroups\\rolepublish-payload.json"');
@@ -1076,6 +1082,35 @@ expect("every { inside a createfile body is doubled, no } is ever doubled", func
 
 expect("contains \"action uses wow64 redirection\"", function(){
   assert.ok(basicScript.indexOf('action uses wow64 redirection') >= 0);
+});
+
+expect("v2.12.3: fails the action on a non-zero Upsert-RolePublish.ps1 exit code, right after the waithidden", function(){
+  var w = basicScript.indexOf('Upsert-RolePublish.ps1" -PayloadPath');
+  var c = basicScript.indexOf('continue if {exit code of action = 0}');
+  assert.ok(w >= 0 && c > w, "continue-if must follow the waithidden");
+  var between = basicScript.substring(w, c);
+  assert.strictEqual((between.match(/\r\n/g) || []).length, 1, "nothing may run between the waithidden and the exit-code check");
+});
+
+section("parseRootPrereqValue (v2.12.3 root server initialised check)");
+var parseRootPrereqValue = new Function(extractFunctionSource(OJO_SRC, "parseRootPrereqValue") + "\nreturn parseRootPrereqValue;")();
+expect("OK -> ok", function(){ assert.deepStrictEqual(parseRootPrereqValue("OK"), { state: "ok", missing: "" }); });
+expect("MISSING list -> missing, comma-joined", function(){ assert.deepStrictEqual(parseRootPrereqValue("MISSING:Sqlite-Helper.ps1;sqlite3.exe"), { state: "missing", missing: "Sqlite-Helper.ps1, sqlite3.exe" }); });
+expect("empty / undefined / junk -> unknown", function(){
+  assert.strictEqual(parseRootPrereqValue("").state, "unknown");
+  assert.strictEqual(parseRootPrereqValue(undefined).state, "unknown");
+  assert.strictEqual(parseRootPrereqValue("something").state, "unknown");
+});
+expect("strips literal and %22 quotes", function(){ assert.strictEqual(parseRootPrereqValue('"OK"').state, "ok"); });
+expect("saveRole refuses to Save while the root server is known to be uninitialised", function(){
+  var body = extractFunctionSource(OJO_SRC, "saveRole");
+  assert.ok(body.indexOf('ROOT_INIT_STATUS.state === "missing"') >= 0);
+  assert.ok(body.indexOf('ROOT_INIT_STATUS.state === "missing"') < body.indexOf("API.Post"));
+});
+expect("Prerequisites panel has the Root server initialised status + Recheck, loaded at startup", function(){
+  assert.ok(OJO_SRC.indexOf('id="rootInitStatus"') >= 0);
+  assert.ok(OJO_SRC.indexOf('onclick="loadRootServerInitStatus()"') >= 0);
+  assert.ok(/updateStageEndpointScriptUI\(\);\r?\n  loadRootServerInitStatus\(\);/.test(OJO_SRC));
 });
 
 expect("the parameter \"SWPDir\"= line is byte-identical to the corresponding line in bes/Assign-RoleMapping.bes", function(){
@@ -2154,8 +2189,8 @@ expect("generated block contains nothing that would break the .ojo wrapper", fun
   assert.strictEqual(block.indexOf("<?relevance"), -1);
 });
 
-expect("version badge is v2.12.2 and the Init RoleDB button is wired", function(){
-  assert.ok(OJO_SRC.indexOf('<div class="dashboardVersion">v2.12.2</div>') >= 0);
+expect("version badge is v2.12.3 and the Init RoleDB button is wired", function(){
+  assert.ok(OJO_SRC.indexOf('<div class="dashboardVersion">v2.12.3</div>') >= 0);
   assert.ok(OJO_SRC.indexOf('id="initRoleDbBtn" onclick="onPublishInitRoleDbClick()"') >= 0);
   assert.ok(/loadClientPrefetchPort\(\);\s*updateInitRoleDbUI\(\);/.test(OJO_SRC));
 });
