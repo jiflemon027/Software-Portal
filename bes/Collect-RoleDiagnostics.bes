@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BES xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="BES.xsd">
+	<Task>
+		<Title>Collect Role Mapping Diagnostics (1.0.1)</Title>
+		<Description><![CDATA[<P><B>Version 1.0.1</B> (2026-12-10). Collects everything needed to diagnose why a role is not
+being mapped on an endpoint, zips it, and uploads the zip to the root server with the BigFix
+archive manager.</P>
+<H3>What is collected</H3>
+<UL>
+<LI><CODE>diag.txt</CODE>: client version, logged-on users (and how many), whether the three Assign-task
+prerequisite files exist, subscribed sites with versions, archive-manager settings.</LI>
+<LI><CODE>ClientLogs\</CODE>: BES client logs (<CODE>__BESData\__Global\Logs</CODE>) from the last 3 days.
+They show each role action's ActionScript run line by line.</LI>
+<LI><CODE>SoftwarePortal\</CODE>: everything in <CODE>BES Client\EC\SoftwarePortal</CODE> matching
+<CODE>*.log *.txt *.json *.db</CODE>. That includes <CODE>SWDlog.log</CODE>, written by Init,
+Assign-RoleMapping, Revoke and the root-server Save (Upsert-RolePublish), plus <CODE>RoleAwareness.db</CODE>
+and, on the root server, <CODE>RolePublish.db</CODE>.</LI>
+<LI><CODE>map.txt</CODE>: the <CODE>Map</CODE> table of RoleAwareness.db, dumped with sqlite3.</LI>
+<LI><CODE>quser.txt</CODE>: sessions, including disconnected ones. A second session blocks role mapping.</LI>
+<LI><CODE>schtask.txt</CODE>: the <CODE>RoleDB_Maintenance</CODE> scheduled task created by Init.</LI>
+<LI><CODE>ec_listing.txt</CODE>: a recursive listing of <CODE>BES Client\EC</CODE>.</LI>
+</UL>
+<H3>Where the zip lands</H3>
+<P>On the root server, under
+<CODE>BES Server\UploadManagerData\BufferDir\sha1\&lt;last two digits of the computer ID&gt;\&lt;computer ID&gt;\</CODE>,
+named <CODE>RoleDiag_&lt;computer name&gt;_&lt;epoch seconds&gt;.zip</CODE>.</P>
+<H3>Client settings this changes</H3>
+<UL>
+<LI><CODE>_BESClient_ArchiveManager_FileSet-RoleDiag</CODE> is set for the upload and <B>deleted</B> straight after it.</LI>
+<LI><CODE>_BESClient_ArchiveManager_MaxArchiveSize</CODE> is set to 50 MB (the default is 1 MB, too small for the logs).</LI>
+<LI><CODE>_BESClient_ArchiveManager_OperatingMode</CODE> is set to 2 (manual) <B>only</B> if it is not already 1 or 2,
+so an existing periodic-archive configuration is left alone. Both are put back to their previous values (or deleted if they did not exist) after the upload.</LI>
+</UL>
+<P>The upload goes through the relays. A relay with a small upload limit can drop a large zip.</P>]]></Description>
+		<Relevance><![CDATA[windows of operating system]]></Relevance>
+		<Category>Diagnostics</Category>
+		<Source>Internal</Source>
+		<SourceID></SourceID>
+		<SourceReleaseDate>2026-12-10</SourceReleaseDate>
+		<SourceSeverity></SourceSeverity>
+		<CVENames></CVENames>
+		<SANSID></SANSID>
+		<MIMEField>
+			<Name>x-fixlet-modification-time</Name>
+			<Value>Thu, 10 Dec 2026 00:00:00 +0000</Value>
+		</MIMEField>
+		<Domain>BESC</Domain>
+		<DefaultAction ID="Action1">
+			<Description>
+				<PreLink>Click </PreLink>
+				<Link>here</Link>
+				<PostLink> to collect role mapping diagnostics and upload them to the root server.</PostLink>
+			</Description>
+			<ActionScript MIMEType="application/x-Fixlet-Windows-Shell"><![CDATA[// Collect Role Mapping Diagnostics v1.0.1
+action uses wow64 redirection false
+
+parameter "BESDir" = "{pathname of parent folder of parent folder of client folder of site "actionsite"}"
+parameter "LogDir" = "{pathname of parent folder of client folder of site "actionsite"}\__Global\Logs"
+parameter "SWPDir" = "{parameter "BESDir"}\EC\SoftwarePortal"
+parameter "SQLite" = "{parameter "BESDir"}\EC\sqlite\sqlite3.exe"
+parameter "Stage"  = "{parameter "BESDir"}\EC\RoleDiag\stage"
+parameter "Upload" = "{parameter "BESDir"}\EC\RoleDiag\upload"
+parameter "Zip"    = "{parameter "Upload"}\RoleDiag_{computer name}_{((now - "01 Jan 1970 00:00:00 +0000" as time) / second) as string}.zip"
+
+// fresh staging and upload folders (removes any earlier run's zip)
+folder delete "{parameter "Stage"}"
+folder delete "{parameter "Upload"}"
+folder create "{parameter "Stage"}"
+folder create "{parameter "Upload"}"
+
+// summary evaluated by the client itself
+delete __createfile
+createfile until END_OF_DIAG
+Collect Role Mapping Diagnostics v1.0.1
+Computer name:        {computer name}
+Computer ID:          {computer id}
+Client version:       {version of client as string}
+Collected (local):    {now as string}
+Logged on users:      {concatenation "; " of (names of logged on users)}
+Number logged on:     {number of logged on users}
+RoleAwareness.db:     {exists file (parameter "SWPDir" & "\RoleAwareness.db")}
+Sqlite-Helper.ps1:    {exists file (parameter "SWPDir" & "\Sqlite-Helper.ps1")}
+sqlite3.exe:          {exists file (parameter "SQLite")}
+RolePublish.db:       {exists file (parameter "SWPDir" & "\RolePublish.db")} (root server only)
+Assign task relevance (all must be True): windows={windows of operating system} single-user={number of logged on users = 1}
+Sites:                {concatenation "; " of (name of it & " v" & (version of it as string)) of sites}
+Archive settings:     {concatenation "; " of (name of it & "=" & value of it) of settings whose (name of it as lowercase starts with "_besclient_archivemanager") of client}
+END_OF_DIAG
+copy __createfile "{parameter "Stage"}\diag.txt"
+
+// client logs, last 3 days (robocopy exit codes 1-7 mean success; not checked)
+waithidden cmd.exe /c robocopy "{parameter "LogDir"}" "{parameter "Stage"}\ClientLogs" *.log /MAXAGE:3 /R:0 /W:0 /NP
+
+// SoftwarePortal logs, databases and payloads (SWDlog.log, RoleAwareness.db, RolePublish.db)
+waithidden cmd.exe /c robocopy "{parameter "SWPDir"}" "{parameter "Stage"}\SoftwarePortal" *.log *.txt *.json *.db /R:0 /W:0 /NP
+
+// Map table, sessions, scheduled task, EC listing
+waithidden cmd.exe /c ""{parameter "SQLite"}" -header "{parameter "SWPDir"}\RoleAwareness.db" "select * from Map;" > "{parameter "Stage"}\map.txt" 2>&1"
+waithidden cmd.exe /c quser > "{parameter "Stage"}\quser.txt" 2>&1
+waithidden cmd.exe /c schtasks /query /tn RoleDB_Maintenance /v /fo list > "{parameter "Stage"}\schtask.txt" 2>&1
+waithidden cmd.exe /c dir /s "{parameter "BESDir"}\EC" > "{parameter "Stage"}\ec_listing.txt" 2>&1
+
+// zip it; fail the action if the zip was not produced
+waithidden powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '{parameter "Stage"}\*' -DestinationPath '{parameter "Zip"}' -Force"
+continue if {exists file (parameter "Zip")}
+
+// upload through the archive manager
+// v1.0.1: remember the current values so they can be put back after the upload
+parameter "PrevMax"  = "{if exists setting "_BESClient_ArchiveManager_MaxArchiveSize" of client then value of setting "_BESClient_ArchiveManager_MaxArchiveSize" of client else "<none>"}"
+parameter "PrevMode" = "{if exists setting "_BESClient_ArchiveManager_OperatingMode" of client then value of setting "_BESClient_ArchiveManager_OperatingMode" of client else "<none>"}"
+setting "_BESClient_ArchiveManager_MaxArchiveSize"="52428800" on "{parameter "action issue date" of action}" for client
+if {not exists setting "_BESClient_ArchiveManager_OperatingMode" whose (value of it = "1" or value of it = "2") of client}
+	setting "_BESClient_ArchiveManager_OperatingMode"="2" on "{parameter "action issue date" of action}" for client
+endif
+setting "_BESClient_ArchiveManager_FileSet-RoleDiag"="{parameter "Upload"}\*.zip" on "{parameter "action issue date" of action}" for client
+archive now
+
+// v1.0.1: always clean up archive-manager settings after the upload is sent.
+// Stamped {now}, not the action issue date: a setting change only applies when
+// its timestamp is newer than the setting's current one, so reusing the issue
+// date can make the delete a silent no-op.
+setting delete "_BESClient_ArchiveManager_FileSet-RoleDiag" on "{now}" for client
+if {parameter "PrevMax" = "<none>"}
+	setting delete "_BESClient_ArchiveManager_MaxArchiveSize" on "{now}" for client
+else
+	setting "_BESClient_ArchiveManager_MaxArchiveSize"="{parameter "PrevMax"}" on "{now}" for client
+endif
+if {parameter "PrevMode" = "<none>"}
+	setting delete "_BESClient_ArchiveManager_OperatingMode" on "{now}" for client
+else
+	setting "_BESClient_ArchiveManager_OperatingMode"="{parameter "PrevMode"}" on "{now}" for client
+endif
+
+folder delete "{parameter "Stage"}"]]></ActionScript>
+			<SuccessCriteria Option="RunToCompletion"></SuccessCriteria>
+		</DefaultAction>
+	</Task>
+</BES>
